@@ -5,600 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>بنك الملفات التونسي</title>
 
-    <!-- Firebase SDK -->
-    <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
-        import { 
-            getAuth, 
-            signInWithPopup, 
-            GoogleAuthProvider, 
-            createUserWithEmailAndPassword,
-            signInWithEmailAndPassword,
-            signOut,
-            onAuthStateChanged,
-            updateProfile
-        } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
-        import { 
-            getFirestore, 
-            collection, 
-            addDoc, 
-            getDocs, 
-            doc, 
-            updateDoc, 
-            deleteDoc,
-            query,
-            where,
-            orderBy,
-            serverTimestamp,
-            getDoc,
-            setDoc,
-            arrayUnion,
-            arrayRemove,
-            increment
-        } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
-
-        // Firebase Config
-        const firebaseConfig = {
-            apiKey: "AIzaSyB2M3L27YLILjk8btfr7VXP3KCRx1iAT1E",
-            authDomain: "tunisia-study-bank.firebaseapp.com",
-            projectId: "tunisia-study-bank",
-            storageBucket: "tunisia-study-bank.firebasestorage.app",
-            messagingSenderId: "180049213155",
-            appId: "1:180049213155:web:54b66ef5be5e278b77d6",
-            measurementId: "G-1YTC8279SX"
-        };
-
-        // Initialize Firebase
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
-        const db = getFirestore(app);
-
-        // Cloudinary Config
-        const CLOUDINARY_CLOUD_NAME = "dclmbtdr";
-        const CLOUDINARY_UPLOAD_PRESET = "tunisia_study_bank";
-
-        // Admin UIDs - Add your UID here after first login
-        const ADMIN_UIDS = [];
-
-        // ==================== STATE ====================
-        let currentUser = null;
-        let isAdmin = false;
-        let allFiles = [];
-        let userFavorites = [];
-        let currentView = 'home';
-
-        // ==================== DATA STRUCTURE ====================
-        const educationLevels = {
-            primary: {
-                name: 'ابتدائي',
-                years: ['الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة', 'السادسة'],
-                branches: null
-            },
-            middle: {
-                name: 'إعدادي',
-                years: ['السابعة', 'الثامنة', 'التاسعة'],
-                branches: null
-            },
-            secondary: {
-                name: 'ثانوي',
-                years: ['الأولى', 'الثانية', 'الثالثة', 'البكالوريا'],
-                branches: {
-                    'الأولى': null,
-                    'الثانية': ['علوم', 'تقني', 'اقتصاد', 'آداب'],
-                    'الثالثة': ['علوم', 'تقني', 'اقتصاد', 'آداب'],
-                    'البكالوريا': ['علوم', 'تقني', 'اقتصاد', 'آداب', 'رياضيات']
-                }
-            }
-        };
-
-        const fileTypes = ['ملخص', 'تمارين', 'امتحان', 'دروس', 'مذكرات'];
-        const trimesters = ['الأول', 'الثاني', 'الثالث'];
-
-        // ==================== AUTH FUNCTIONS ====================
-        window.signInWithGoogle = async () => {
-            try {
-                const provider = new GoogleAuthProvider();
-                await signInWithPopup(auth, provider);
-                showToast('تم تسجيل الدخول بنجاح!');
-            } catch (error) {
-                showToast('خطأ: ' + error.message, 'error');
-            }
-        };
-
-        window.signUpWithEmail = async () => {
-            const email = document.getElementById('email').value;
-            const password = document.getElementById('password').value;
-            const name = document.getElementById('name').value;
-
-            if (!email || !password || !name) {
-                showToast('يرجى ملء جميع الحقول', 'error');
-                return;
-            }
-
-            try {
-                const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-                await updateProfile(userCredential.user, { displayName: name });
-                showToast('تم إنشاء الحساب بنجاح!');
-            } catch (error) {
-                showToast('خطأ: ' + error.message, 'error');
-            }
-        };
-
-        window.signInWithEmail = async () => {
-            const email = document.getElementById('email').value;
-            const password = document.getElementById('password').value;
-
-            if (!email || !password) {
-                showToast('يرجى ملء جميع الحقول', 'error');
-                return;
-            }
-
-            try {
-                await signInWithEmailAndPassword(auth, email, password);
-                showToast('تم تسجيل الدخول بنجاح!');
-            } catch (error) {
-                showToast('خطأ: ' + error.message, 'error');
-            }
-        };
-
-        window.logout = async () => {
-            try {
-                await signOut(auth);
-                showToast('تم تسجيل الخروج');
-            } catch (error) {
-                showToast('خطأ: ' + error.message, 'error');
-            }
-        };
-
-        // ==================== AUTH STATE LISTENER ====================
-        onAuthStateChanged(auth, async (user) => {
-            currentUser = user;
-            isAdmin = user && ADMIN_UIDS.includes(user.uid);
-
-            if (user) {
-                // Load user favorites
-                await loadUserFavorites();
-                document.getElementById('authSection').classList.add('hidden');
-                document.getElementById('userSection').classList.remove('hidden');
-                document.getElementById('userName').textContent = user.displayName || user.email;
-
-                if (isAdmin) {
-                    document.getElementById('adminBtn').classList.remove('hidden');
-                }
-            } else {
-                document.getElementById('authSection').classList.remove('hidden');
-                document.getElementById('userSection').classList.add('hidden');
-                document.getElementById('adminBtn').classList.add('hidden');
-                isAdmin = false;
-            }
-
-            renderCurrentView();
-        });
-
-        // ==================== FILE OPERATIONS ====================
-        window.uploadFile = async () => {
-            if (!currentUser) {
-                showToast('يرجى تسجيل الدخول أولاً', 'error');
-                return;
-            }
-
-            const fileInput = document.getElementById('fileInput');
-            const level = document.getElementById('uploadLevel').value;
-            const year = document.getElementById('uploadYear').value;
-            const branch = document.getElementById('uploadBranch').value;
-            const type = document.getElementById('uploadType').value;
-            const trimester = document.getElementById('uploadTrimester').value;
-            const title = document.getElementById('uploadTitle').value;
-            const description = document.getElementById('uploadDescription').value;
-
-            if (!fileInput.files[0] || !level || !year || !type || !trimester || !title) {
-                showToast('يرجى ملء جميع الحقول المطلوبة', 'error');
-                return;
-            }
-
-            const file = fileInput.files[0];
-
-            try {
-                showToast('جاري رفع الملف...', 'info');
-
-                // Upload to Cloudinary
-                const formData = new FormData();
-                formData.append('file', file);
-                formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
-                formData.append('folder', 'tunisia_study_bank');
-
-                const response = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/raw/upload`, {
-                    method: 'POST',
-                    body: formData
-                });
-
-                const data = await response.json();
-
-                if (data.secure_url) {
-                    // Save to Firestore
-                    await addDoc(collection(db, 'files'), {
-                        title,
-                        description: description || '',
-                        level,
-                        year,
-                        branch: branch || '',
-                        type,
-                        trimester,
-                        fileUrl: data.secure_url,
-                        fileName: file.name,
-                        fileSize: file.size,
-                        uploadedBy: currentUser.uid,
-                        uploadedByName: currentUser.displayName || currentUser.email,
-                        uploadedAt: serverTimestamp(),
-                        status: 'pending', // pending, approved, rejected
-                        downloads: 0,
-                        favorites: []
-                    });
-
-                    showToast('تم رفع الملف بنجاح! في انتظار الموافقة.');
-                    closeUploadModal();
-                    loadFiles();
-                }
-            } catch (error) {
-                showToast('خطأ في رفع الملف: ' + error.message, 'error');
-            }
-        };
-
-        window.loadFiles = async () => {
-            try {
-                const q = query(collection(db, 'files'), orderBy('uploadedAt', 'desc'));
-                const snapshot = await getDocs(q);
-
-                allFiles = [];
-                snapshot.forEach(doc => {
-                    allFiles.push({ id: doc.id, ...doc.data() });
-                });
-
-                renderFiles(allFiles);
-            } catch (error) {
-                showToast('خطأ في تحميل الملفات', 'error');
-            }
-        };
-
-        window.searchFiles = () => {
-            const level = document.getElementById('searchLevel').value;
-            const year = document.getElementById('searchYear').value;
-            const branch = document.getElementById('searchBranch').value;
-            const type = document.getElementById('searchType').value;
-            const trimester = document.getElementById('searchTrimester').value;
-
-            let filtered = allFiles.filter(f => f.status === 'approved');
-
-            if (level) filtered = filtered.filter(f => f.level === level);
-            if (year) filtered = filtered.filter(f => f.year === year);
-            if (branch) filtered = filtered.filter(f => f.branch === branch);
-            if (type) filtered = filtered.filter(f => f.type === type);
-            if (trimester) filtered = filtered.filter(f => f.trimester === trimester);
-
-            renderFiles(filtered);
-        };
-
-        window.toggleFavorite = async (fileId) => {
-            if (!currentUser) {
-                showToast('يرجى تسجيل الدخول', 'error');
-                return;
-            }
-
-            try {
-                const fileRef = doc(db, 'files', fileId);
-                const fileDoc = await getDoc(fileRef);
-                const favorites = fileDoc.data().favorites || [];
-
-                if (favorites.includes(currentUser.uid)) {
-                    await updateDoc(fileRef, {
-                        favorites: arrayRemove(currentUser.uid)
-                    });
-                    showToast('تم إزالة من المفضلة');
-                } else {
-                    await updateDoc(fileRef, {
-                        favorites: arrayUnion(currentUser.uid)
-                    });
-                    showToast('تم إضافة للمفضلة');
-                }
-
-                loadUserFavorites();
-                renderCurrentView();
-            } catch (error) {
-                showToast('خطأ', 'error');
-            }
-        };
-
-        window.downloadFile = async (fileId, fileUrl) => {
-            try {
-                const fileRef = doc(db, 'files', fileId);
-                await updateDoc(fileRef, {
-                    downloads: increment(1)
-                });
-
-                window.open(fileUrl, '_blank');
-                loadFiles();
-            } catch (error) {
-                showToast('خطأ في التحميل', 'error');
-            }
-        };
-
-        window.approveFile = async (fileId) => {
-            if (!isAdmin) return;
-
-            try {
-                await updateDoc(doc(db, 'files', fileId), { status: 'approved' });
-                showToast('تمت الموافقة على الملف');
-                loadFiles();
-                renderAdminPanel();
-            } catch (error) {
-                showToast('خطأ', 'error');
-            }
-        };
-
-        window.rejectFile = async (fileId) => {
-            if (!isAdmin) return;
-
-            try {
-                await updateDoc(doc(db, 'files', fileId), { status: 'rejected' });
-                showToast('تم رفض الملف');
-                loadFiles();
-                renderAdminPanel();
-            } catch (error) {
-                showToast('خطأ', 'error');
-            }
-        };
-
-        window.deleteFile = async (fileId) => {
-            if (!isAdmin) return;
-
-            if (!confirm('هل أنت متأكد من حذف هذا الملف؟')) return;
-
-            try {
-                await deleteDoc(doc(db, 'files', fileId));
-                showToast('تم حذف الملف');
-                loadFiles();
-                renderAdminPanel();
-            } catch (error) {
-                showToast('خطأ', 'error');
-            }
-        };
-
-        async function loadUserFavorites() {
-            if (!currentUser) return;
-
-            try {
-                const q = query(
-                    collection(db, 'files'),
-                    where('favorites', 'array-contains', currentUser.uid)
-                );
-                const snapshot = await getDocs(q);
-
-                userFavorites = [];
-                snapshot.forEach(doc => {
-                    userFavorites.push(doc.id);
-                });
-            } catch (error) {
-                console.error('Error loading favorites:', error);
-            }
-        }
-
-        // ==================== RENDER FUNCTIONS ====================
-        function renderFiles(files) {
-            const container = document.getElementById('filesContainer');
-
-            if (files.length === 0) {
-                container.innerHTML = '<div class="empty-state">لا توجد ملفات</div>';
-                return;
-            }
-
-            container.innerHTML = files.map(file => `
-                <div class="file-card">
-                    <div class="file-header">
-                        <h3>${file.title}</h3>
-                        <span class="file-type">${file.type}</span>
-                    </div>
-                    <p class="file-description">${file.description || 'لا يوجد وصف'}</p>
-                    <div class="file-meta">
-                        <span>${educationLevels[file.level]?.name || file.level} - ${file.year}</span>
-                        ${file.branch ? `<span>${file.branch}</span>` : ''}
-                        <span>الثلاثي ${file.trimester}</span>
-                    </div>
-                    <div class="file-footer">
-                        <span>⬇️ ${file.downloads || 0}</span>
-                        <span>⭐ ${file.favorites?.length || 0}</span>
-                        <span>بواسطة ${file.uploadedByName || 'مستخدم'}</span>
-                    </div>
-                    <div class="file-actions">
-                        <button onclick="downloadFile('${file.id}', '${file.fileUrl}')" class="btn-download">
-                            ⬇️ تحميل
-                        </button>
-                        <button onclick="toggleFavorite('${file.id}')" class="btn-favorite ${userFavorites.includes(file.id) ? 'active' : ''}">
-                            ${userFavorites.includes(file.id) ? '⭐' : '☆'} مفضلة
-                        </button>
-                    </div>
-                    ${isAdmin ? `
-                        <div class="admin-actions">
-                            <span class="status-${file.status}">${file.status}</span>
-                            ${file.status === 'pending' ? `
-                                <button onclick="approveFile('${file.id}')" class="btn-approve">✓ موافقة</button>
-                                <button onclick="rejectFile('${file.id}')" class="btn-reject">✕ رفض</button>
-                            ` : ''}
-                            <button onclick="deleteFile('${file.id}')" class="btn-delete">🗑️ حذف</button>
-                        </div>
-                    ` : ''}
-                </div>
-            `).join('');
-        }
-
-        function renderAdminPanel() {
-            if (!isAdmin) return;
-
-            const pendingFiles = allFiles.filter(f => f.status === 'pending');
-            const approvedFiles = allFiles.filter(f => f.status === 'approved');
-            const rejectedFiles = allFiles.filter(f => f.status === 'rejected');
-
-            const container = document.getElementById('adminContainer');
-            container.innerHTML = `
-                <div class="admin-stats">
-                    <div class="stat-card">
-                        <h3>⏳ في الانتظار</h3>
-                        <p>${pendingFiles.length}</p>
-                    </div>
-                    <div class="stat-card">
-                        <h3>✅ تمت الموافقة</h3>
-                        <p>${approvedFiles.length}</p>
-                    </div>
-                    <div class="stat-card">
-                        <h3>❌ تم الرفض</h3>
-                        <p>${rejectedFiles.length}</p>
-                    </div>
-                    <div class="stat-card">
-                        <h3>📊 الإجمالي</h3>
-                        <p>${allFiles.length}</p>
-                    </div>
-                </div>
-                <h2>الملفات في الانتظار</h2>
-                ${pendingFiles.length === 0 ? '<p>لا توجد ملفات في الانتظار</p>' : ''}
-                <div class="files-grid">
-                    ${pendingFiles.map(file => `
-                        <div class="file-card pending">
-                            <div class="file-header">
-                                <h3>${file.title}</h3>
-                                <span class="file-type">${file.type}</span>
-                            </div>
-                            <p>${file.description || 'لا يوجد وصف'}</p>
-                            <div class="file-meta">
-                                <span>${educationLevels[file.level]?.name || file.level} - ${file.year}</span>
-                                <span>الثلاثي ${file.trimester}</span>
-                            </div>
-                            <div class="admin-actions">
-                                <button onclick="approveFile('${file.id}')" class="btn-approve">✓ موافقة</button>
-                                <button onclick="rejectFile('${file.id}')" class="btn-reject">✕ رفض</button>
-                                <button onclick="deleteFile('${file.id}')" class="btn-delete">🗑️ حذف</button>
-                            </div>
-                        </div>
-                    `).join('')}
-                </div>
-            `;
-        }
-
-        function renderCurrentView() {
-            document.getElementById('homeView').classList.add('hidden');
-            document.getElementById('favoritesView').classList.add('hidden');
-            document.getElementById('adminView').classList.add('hidden');
-
-            if (currentView === 'home') {
-                document.getElementById('homeView').classList.remove('hidden');
-                loadFiles();
-            } else if (currentView === 'favorites') {
-                document.getElementById('favoritesView').classList.remove('hidden');
-                const favFiles = allFiles.filter(f => userFavorites.includes(f.id));
-                renderFiles(favFiles);
-            } else if (currentView === 'admin' && isAdmin) {
-                document.getElementById('adminView').classList.remove('hidden');
-                renderAdminPanel();
-            }
-        }
-
-        // ==================== UI FUNCTIONS ====================
-        window.showView = (view) => {
-            currentView = view;
-            renderCurrentView();
-        };
-
-        window.showUploadModal = () => {
-            if (!currentUser) {
-                showToast('يرجى تسجيل الدخول أولاً', 'error');
-                return;
-            }
-            document.getElementById('uploadModal').classList.remove('hidden');
-            updateUploadForm();
-        };
-
-        window.closeUploadModal = () => {
-            document.getElementById('uploadModal').classList.add('hidden');
-        };
-
-        window.updateSearchForm = () => {
-            const level = document.getElementById('searchLevel').value;
-            const yearSelect = document.getElementById('searchYear');
-            const branchSelect = document.getElementById('searchBranch');
-
-            yearSelect.innerHTML = '<option value="">اختر السنة</option>';
-            branchSelect.innerHTML = '<option value="">اختر الشعبة</option>';
-            branchSelect.classList.add('hidden');
-
-            if (level && educationLevels[level]) {
-                educationLevels[level].years.forEach(year => {
-                    yearSelect.innerHTML += `<option value="${year}">${year}</option>`;
-                });
-            }
-        };
-
-        window.updateSearchBranch = () => {
-            const level = document.getElementById('searchLevel').value;
-            const year = document.getElementById('searchYear').value;
-            const branchSelect = document.getElementById('searchBranch');
-
-            branchSelect.innerHTML = '<option value="">اختر الشعبة</option>';
-
-            if (level === 'secondary' && year && educationLevels.secondary.branches[year]) {
-                branchSelect.classList.remove('hidden');
-                educationLevels.secondary.branches[year].forEach(branch => {
-                    branchSelect.innerHTML += `<option value="${branch}">${branch}</option>`;
-                });
-            } else {
-                branchSelect.classList.add('hidden');
-            }
-        };
-
-        window.updateUploadForm = () => {
-            const level = document.getElementById('uploadLevel').value;
-            const yearSelect = document.getElementById('uploadYear');
-            const branchSelect = document.getElementById('uploadBranch');
-
-            yearSelect.innerHTML = '<option value="">اختر السنة</option>';
-            branchSelect.innerHTML = '<option value="">اختر الشعبة</option>';
-            branchSelect.classList.add('hidden');
-
-            if (level && educationLevels[level]) {
-                educationLevels[level].years.forEach(year => {
-                    yearSelect.innerHTML += `<option value="${year}">${year}</option>`;
-                });
-            }
-        };
-
-        window.updateUploadBranch = () => {
-            const level = document.getElementById('uploadLevel').value;
-            const year = document.getElementById('uploadYear').value;
-            const branchSelect = document.getElementById('uploadBranch');
-
-            branchSelect.innerHTML = '<option value="">اختر الشعبة</option>';
-
-            if (level === 'secondary' && year && educationLevels.secondary.branches[year]) {
-                branchSelect.classList.remove('hidden');
-                educationLevels.secondary.branches[year].forEach(branch => {
-                    branchSelect.innerHTML += `<option value="${branch}">${branch}</option>`;
-                });
-            } else {
-                branchSelect.classList.add('hidden');
-            }
-        };
-
-        function showToast(message, type = 'success') {
-            const toast = document.getElementById('toast');
-            toast.textContent = message;
-            toast.className = `toast ${type}`;
-            toast.classList.remove('hidden');
-
-            setTimeout(() => {
-                toast.classList.add('hidden');
-            }, 3000);
-        }
-
-        // Make functions global
-        window.showToast = showToast;
-    </script>
+    <!-- Firebase v8 (more reliable) -->
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
 
     <style>
         * {
@@ -1012,6 +422,7 @@
             }
         }
     </style>
+<base target="_blank">
 </head>
 <body>
     <div class="container">
@@ -1198,5 +609,548 @@
 
     <!-- Toast -->
     <div id="toast" class="toast hidden"></div>
+
+    <script>
+        // ==================== FIREBASE CONFIG ====================
+        const firebaseConfig = {
+            apiKey: "AIzaSyB2M3L27YLILjk8btfr7VXP3KCRx1iAT1E",
+            authDomain: "tunisia-study-bank.firebaseapp.com",
+            projectId: "tunisia-study-bank",
+            storageBucket: "tunisia-study-bank.firebasestorage.app",
+            messagingSenderId: "180049213155",
+            appId: "1:180049213155:web:54b66ef5be5e278b77d6",
+            measurementId: "G-1YTC8279SX"
+        };
+
+        // Initialize Firebase
+        firebase.initializeApp(firebaseConfig);
+        const auth = firebase.auth();
+        const db = firebase.firestore();
+
+        // Cloudinary Config
+        const CLOUDINARY_CLOUD_NAME = "dclmbtdr";
+        const CLOUDINARY_UPLOAD_PRESET = "tunisia_study_bank";
+
+        // Admin UIDs - Add your UID here after first login
+        const ADMIN_UIDS = [];
+
+        // ==================== STATE ====================
+        let currentUser = null;
+        let isAdmin = false;
+        let allFiles = [];
+        let userFavorites = [];
+        let currentView = 'home';
+
+        // ==================== DATA STRUCTURE ====================
+        const educationLevels = {
+            primary: {
+                name: 'ابتدائي',
+                years: ['الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة', 'السادسة'],
+                branches: null
+            },
+            middle: {
+                name: 'إعدادي',
+                years: ['السابعة', 'الثامنة', 'التاسعة'],
+                branches: null
+            },
+            secondary: {
+                name: 'ثانوي',
+                years: ['الأولى', 'الثانية', 'الثالثة', 'البكالوريا'],
+                branches: {
+                    'الأولى': null,
+                    'الثانية': ['علوم', 'تقني', 'اقتصاد', 'آداب'],
+                    'الثالثة': ['علوم', 'تقني', 'اقتصاد', 'آداب'],
+                    'البكالوريا': ['علوم', 'تقني', 'اقتصاد', 'آداب', 'رياضيات']
+                }
+            }
+        };
+
+        // ==================== AUTH FUNCTIONS ====================
+        function signInWithGoogle() {
+            const provider = new firebase.auth.GoogleAuthProvider();
+            auth.signInWithPopup(provider)
+                .then(() => showToast('تم تسجيل الدخول بنجاح!'))
+                .catch(error => showToast('خطأ: ' + error.message, 'error'));
+        }
+
+        function signUpWithEmail() {
+            const email = document.getElementById('email').value;
+            const password = document.getElementById('password').value;
+            const name = document.getElementById('name').value;
+
+            if (!email || !password || !name) {
+                showToast('يرجى ملء جميع الحقول', 'error');
+                return;
+            }
+
+            auth.createUserWithEmailAndPassword(email, password)
+                .then(userCredential => {
+                    return userCredential.user.updateProfile({ displayName: name });
+                })
+                .then(() => showToast('تم إنشاء الحساب بنجاح!'))
+                .catch(error => showToast('خطأ: ' + error.message, 'error'));
+        }
+
+        function signInWithEmail() {
+            const email = document.getElementById('email').value;
+            const password = document.getElementById('password').value;
+
+            if (!email || !password) {
+                showToast('يرجى ملء جميع الحقول', 'error');
+                return;
+            }
+
+            auth.signInWithEmailAndPassword(email, password)
+                .then(() => showToast('تم تسجيل الدخول بنجاح!'))
+                .catch(error => showToast('خطأ: ' + error.message, 'error'));
+        }
+
+        function logout() {
+            auth.signOut()
+                .then(() => showToast('تم تسجيل الخروج'))
+                .catch(error => showToast('خطأ: ' + error.message, 'error'));
+        }
+
+        // ==================== AUTH STATE LISTENER ====================
+        auth.onAuthStateChanged(async (user) => {
+            currentUser = user;
+            isAdmin = user && ADMIN_UIDS.includes(user.uid);
+
+            if (user) {
+                await loadUserFavorites();
+                document.getElementById('authSection').classList.add('hidden');
+                document.getElementById('userSection').classList.remove('hidden');
+                document.getElementById('userName').textContent = user.displayName || user.email;
+
+                if (isAdmin) {
+                    document.getElementById('adminBtn').classList.remove('hidden');
+                }
+            } else {
+                document.getElementById('authSection').classList.remove('hidden');
+                document.getElementById('userSection').classList.add('hidden');
+                document.getElementById('adminBtn').classList.add('hidden');
+                isAdmin = false;
+            }
+
+            renderCurrentView();
+        });
+
+        // ==================== FILE OPERATIONS ====================
+        async function uploadFile() {
+            if (!currentUser) {
+                showToast('يرجى تسجيل الدخول أولاً', 'error');
+                return;
+            }
+
+            const fileInput = document.getElementById('fileInput');
+            const level = document.getElementById('uploadLevel').value;
+            const year = document.getElementById('uploadYear').value;
+            const branch = document.getElementById('uploadBranch').value;
+            const type = document.getElementById('uploadType').value;
+            const trimester = document.getElementById('uploadTrimester').value;
+            const title = document.getElementById('uploadTitle').value;
+            const description = document.getElementById('uploadDescription').value;
+
+            if (!fileInput.files[0] || !level || !year || !type || !trimester || !title) {
+                showToast('يرجى ملء جميع الحقول المطلوبة', 'error');
+                return;
+            }
+
+            const file = fileInput.files[0];
+
+            try {
+                showToast('جاري رفع الملف...', 'info');
+
+                // Upload to Cloudinary
+                const formData = new FormData();
+                formData.append('file', file);
+                formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
+                formData.append('folder', 'tunisia_study_bank');
+
+                const response = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/raw/upload`, {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+
+                if (data.secure_url) {
+                    // Save to Firestore
+                    await db.collection('files').add({
+                        title,
+                        description: description || '',
+                        level,
+                        year,
+                        branch: branch || '',
+                        type,
+                        trimester,
+                        fileUrl: data.secure_url,
+                        fileName: file.name,
+                        fileSize: file.size,
+                        uploadedBy: currentUser.uid,
+                        uploadedByName: currentUser.displayName || currentUser.email,
+                        uploadedAt: firebase.firestore.FieldValue.serverTimestamp(),
+                        status: 'pending',
+                        downloads: 0,
+                        favorites: []
+                    });
+
+                    showToast('تم رفع الملف بنجاح! في انتظار الموافقة.');
+                    closeUploadModal();
+                    loadFiles();
+                }
+            } catch (error) {
+                showToast('خطأ في رفع الملف: ' + error.message, 'error');
+            }
+        }
+
+        async function loadFiles() {
+            try {
+                const snapshot = await db.collection('files').orderBy('uploadedAt', 'desc').get();
+
+                allFiles = [];
+                snapshot.forEach(doc => {
+                    allFiles.push({ id: doc.id, ...doc.data() });
+                });
+
+                renderFiles(allFiles);
+            } catch (error) {
+                showToast('خطأ في تحميل الملفات', 'error');
+            }
+        }
+
+        function searchFiles() {
+            const level = document.getElementById('searchLevel').value;
+            const year = document.getElementById('searchYear').value;
+            const branch = document.getElementById('searchBranch').value;
+            const type = document.getElementById('searchType').value;
+            const trimester = document.getElementById('searchTrimester').value;
+
+            let filtered = allFiles.filter(f => f.status === 'approved');
+
+            if (level) filtered = filtered.filter(f => f.level === level);
+            if (year) filtered = filtered.filter(f => f.year === year);
+            if (branch) filtered = filtered.filter(f => f.branch === branch);
+            if (type) filtered = filtered.filter(f => f.type === type);
+            if (trimester) filtered = filtered.filter(f => f.trimester === trimester);
+
+            renderFiles(filtered);
+        }
+
+        async function toggleFavorite(fileId) {
+            if (!currentUser) {
+                showToast('يرجى تسجيل الدخول', 'error');
+                return;
+            }
+
+            try {
+                const fileRef = db.collection('files').doc(fileId);
+                const fileDoc = await fileRef.get();
+                const favorites = fileDoc.data().favorites || [];
+
+                if (favorites.includes(currentUser.uid)) {
+                    await fileRef.update({
+                        favorites: firebase.firestore.FieldValue.arrayRemove(currentUser.uid)
+                    });
+                    showToast('تم إزالة من المفضلة');
+                } else {
+                    await fileRef.update({
+                        favorites: firebase.firestore.FieldValue.arrayUnion(currentUser.uid)
+                    });
+                    showToast('تم إضافة للمفضلة');
+                }
+
+                await loadUserFavorites();
+                renderCurrentView();
+            } catch (error) {
+                showToast('خطأ', 'error');
+            }
+        }
+
+        async function downloadFile(fileId, fileUrl) {
+            try {
+                await db.collection('files').doc(fileId).update({
+                    downloads: firebase.firestore.FieldValue.increment(1)
+                });
+
+                window.open(fileUrl, '_blank');
+                loadFiles();
+            } catch (error) {
+                showToast('خطأ في التحميل', 'error');
+            }
+        }
+
+        async function approveFile(fileId) {
+            if (!isAdmin) return;
+
+            try {
+                await db.collection('files').doc(fileId).update({ status: 'approved' });
+                showToast('تمت الموافقة على الملف');
+                loadFiles();
+                renderAdminPanel();
+            } catch (error) {
+                showToast('خطأ', 'error');
+            }
+        }
+
+        async function rejectFile(fileId) {
+            if (!isAdmin) return;
+
+            try {
+                await db.collection('files').doc(fileId).update({ status: 'rejected' });
+                showToast('تم رفض الملف');
+                loadFiles();
+                renderAdminPanel();
+            } catch (error) {
+                showToast('خطأ', 'error');
+            }
+        }
+
+        async function deleteFile(fileId) {
+            if (!isAdmin) return;
+
+            if (!confirm('هل أنت متأكد من حذف هذا الملف؟')) return;
+
+            try {
+                await db.collection('files').doc(fileId).delete();
+                showToast('تم حذف الملف');
+                loadFiles();
+                renderAdminPanel();
+            } catch (error) {
+                showToast('خطأ', 'error');
+            }
+        }
+
+        async function loadUserFavorites() {
+            if (!currentUser) return;
+
+            try {
+                const snapshot = await db.collection('files')
+                    .where('favorites', 'array-contains', currentUser.uid)
+                    .get();
+
+                userFavorites = [];
+                snapshot.forEach(doc => {
+                    userFavorites.push(doc.id);
+                });
+            } catch (error) {
+                console.error('Error loading favorites:', error);
+            }
+        }
+
+        // ==================== RENDER FUNCTIONS ====================
+        function renderFiles(files) {
+            const container = document.getElementById('filesContainer');
+
+            if (files.length === 0) {
+                container.innerHTML = '<div class="empty-state">لا توجد ملفات</div>';
+                return;
+            }
+
+            container.innerHTML = files.map(file => `
+                <div class="file-card">
+                    <div class="file-header">
+                        <h3>${file.title}</h3>
+                        <span class="file-type">${file.type}</span>
+                    </div>
+                    <p class="file-description">${file.description || 'لا يوجد وصف'}</p>
+                    <div class="file-meta">
+                        <span>${educationLevels[file.level]?.name || file.level} - ${file.year}</span>
+                        ${file.branch ? `<span>${file.branch}</span>` : ''}
+                        <span>الثلاثي ${file.trimester}</span>
+                    </div>
+                    <div class="file-footer">
+                        <span>⬇️ ${file.downloads || 0}</span>
+                        <span>⭐ ${file.favorites?.length || 0}</span>
+                        <span>بواسطة ${file.uploadedByName || 'مستخدم'}</span>
+                    </div>
+                    <div class="file-actions">
+                        <button onclick="downloadFile('${file.id}', '${file.fileUrl}')" class="btn-download">
+                            ⬇️ تحميل
+                        </button>
+                        <button onclick="toggleFavorite('${file.id}')" class="btn-favorite ${userFavorites.includes(file.id) ? 'active' : ''}">
+                            ${userFavorites.includes(file.id) ? '⭐' : '☆'} مفضلة
+                        </button>
+                    </div>
+                    ${isAdmin ? `
+                        <div class="admin-actions">
+                            <span class="status-${file.status}">${file.status}</span>
+                            ${file.status === 'pending' ? `
+                                <button onclick="approveFile('${file.id}')" class="btn-approve">✓ موافقة</button>
+                                <button onclick="rejectFile('${file.id}')" class="btn-reject">✕ رفض</button>
+                            ` : ''}
+                            <button onclick="deleteFile('${file.id}')" class="btn-delete">🗑️ حذف</button>
+                        </div>
+                    ` : ''}
+                </div>
+            `).join('');
+        }
+
+        function renderAdminPanel() {
+            if (!isAdmin) return;
+
+            const pendingFiles = allFiles.filter(f => f.status === 'pending');
+            const approvedFiles = allFiles.filter(f => f.status === 'approved');
+            const rejectedFiles = allFiles.filter(f => f.status === 'rejected');
+
+            const container = document.getElementById('adminContainer');
+            container.innerHTML = `
+                <div class="admin-stats">
+                    <div class="stat-card">
+                        <h3>⏳ في الانتظار</h3>
+                        <p>${pendingFiles.length}</p>
+                    </div>
+                    <div class="stat-card">
+                        <h3>✅ تمت الموافقة</h3>
+                        <p>${approvedFiles.length}</p>
+                    </div>
+                    <div class="stat-card">
+                        <h3>❌ تم الرفض</h3>
+                        <p>${rejectedFiles.length}</p>
+                    </div>
+                    <div class="stat-card">
+                        <h3>📊 الإجمالي</h3>
+                        <p>${allFiles.length}</p>
+                    </div>
+                </div>
+                <h2>الملفات في الانتظار</h2>
+                ${pendingFiles.length === 0 ? '<p>لا توجد ملفات في الانتظار</p>' : ''}
+                <div class="files-grid">
+                    ${pendingFiles.map(file => `
+                        <div class="file-card pending">
+                            <div class="file-header">
+                                <h3>${file.title}</h3>
+                                <span class="file-type">${file.type}</span>
+                            </div>
+                            <p>${file.description || 'لا يوجد وصف'}</p>
+                            <div class="file-meta">
+                                <span>${educationLevels[file.level]?.name || file.level} - ${file.year}</span>
+                                <span>الثلاثي ${file.trimester}</span>
+                            </div>
+                            <div class="admin-actions">
+                                <button onclick="approveFile('${file.id}')" class="btn-approve">✓ موافقة</button>
+                                <button onclick="rejectFile('${file.id}')" class="btn-reject">✕ رفض</button>
+                                <button onclick="deleteFile('${file.id}')" class="btn-delete">🗑️ حذف</button>
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+        }
+
+        function renderCurrentView() {
+            document.getElementById('homeView').classList.add('hidden');
+            document.getElementById('favoritesView').classList.add('hidden');
+            document.getElementById('adminView').classList.add('hidden');
+
+            if (currentView === 'home') {
+                document.getElementById('homeView').classList.remove('hidden');
+                loadFiles();
+            } else if (currentView === 'favorites') {
+                document.getElementById('favoritesView').classList.remove('hidden');
+                const favFiles = allFiles.filter(f => userFavorites.includes(f.id));
+                renderFiles(favFiles);
+            } else if (currentView === 'admin' && isAdmin) {
+                document.getElementById('adminView').classList.remove('hidden');
+                renderAdminPanel();
+            }
+        }
+
+        // ==================== UI FUNCTIONS ====================
+        function showView(view) {
+            currentView = view;
+            renderCurrentView();
+        }
+
+        function showUploadModal() {
+            if (!currentUser) {
+                showToast('يرجى تسجيل الدخول أولاً', 'error');
+                return;
+            }
+            document.getElementById('uploadModal').classList.remove('hidden');
+            updateUploadForm();
+        }
+
+        function closeUploadModal() {
+            document.getElementById('uploadModal').classList.add('hidden');
+        }
+
+        function updateSearchForm() {
+            const level = document.getElementById('searchLevel').value;
+            const yearSelect = document.getElementById('searchYear');
+            const branchSelect = document.getElementById('searchBranch');
+
+            yearSelect.innerHTML = '<option value="">الكل</option>';
+            branchSelect.innerHTML = '<option value="">الكل</option>';
+            document.getElementById('searchBranchGroup').classList.add('hidden');
+
+            if (level && educationLevels[level]) {
+                educationLevels[level].years.forEach(year => {
+                    yearSelect.innerHTML += `<option value="${year}">${year}</option>`;
+                });
+            }
+        }
+
+        function updateSearchBranch() {
+            const level = document.getElementById('searchLevel').value;
+            const year = document.getElementById('searchYear').value;
+            const branchSelect = document.getElementById('searchBranch');
+
+            branchSelect.innerHTML = '<option value="">الكل</option>';
+
+            if (level === 'secondary' && year && educationLevels.secondary.branches[year]) {
+                document.getElementById('searchBranchGroup').classList.remove('hidden');
+                educationLevels.secondary.branches[year].forEach(branch => {
+                    branchSelect.innerHTML += `<option value="${branch}">${branch}</option>`;
+                });
+            } else {
+                document.getElementById('searchBranchGroup').classList.add('hidden');
+            }
+        }
+
+        function updateUploadForm() {
+            const level = document.getElementById('uploadLevel').value;
+            const yearSelect = document.getElementById('uploadYear');
+            const branchSelect = document.getElementById('uploadBranch');
+
+            yearSelect.innerHTML = '<option value="">اختر السنة</option>';
+            branchSelect.innerHTML = '<option value="">اختر الشعبة</option>';
+            document.getElementById('uploadBranchGroup').classList.add('hidden');
+
+            if (level && educationLevels[level]) {
+                educationLevels[level].years.forEach(year => {
+                    yearSelect.innerHTML += `<option value="${year}">${year}</option>`;
+                });
+            }
+        }
+
+        function updateUploadBranch() {
+            const level = document.getElementById('uploadLevel').value;
+            const year = document.getElementById('uploadYear').value;
+            const branchSelect = document.getElementById('uploadBranch');
+
+            branchSelect.innerHTML = '<option value="">اختر الشعبة</option>';
+
+            if (level === 'secondary' && year && educationLevels.secondary.branches[year]) {
+                document.getElementById('uploadBranchGroup').classList.remove('hidden');
+                educationLevels.secondary.branches[year].forEach(branch => {
+                    branchSelect.innerHTML += `<option value="${branch}">${branch}</option>`;
+                });
+            } else {
+                document.getElementById('uploadBranchGroup').classList.add('hidden');
+            }
+        }
+
+        function showToast(message, type = 'success') {
+            const toast = document.getElementById('toast');
+            toast.textContent = message;
+            toast.className = `toast ${type}`;
+            toast.classList.remove('hidden');
+
+            setTimeout(() => {
+                toast.classList.add('hidden');
+            }, 3000);
+        }
+    </script>
 </body>
 </html>
